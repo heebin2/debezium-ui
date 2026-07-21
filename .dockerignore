@@ -1,0 +1,7 @@
+.git
+**/node_modules
+frontend/dist
+backend/internal/web/dist
+demo-app/build
+demo-app/.gradle
+**/*.md

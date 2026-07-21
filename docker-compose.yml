@@ -1,0 +1,116 @@
+name: debezium-ui-demo
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: dbz-mysql
+    ports:
+      - "3306:3306"
+    command:
+      - --server-id=184054
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpw
+      MYSQL_DATABASE: demo
+      MYSQL_USER: demo
+      MYSQL_PASSWORD: demo
+    volumes:
+      - ./deploy/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-prootpw"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  zookeeper:
+    image: quay.io/debezium/zookeeper:2.7
+    container_name: dbz-zookeeper
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: quay.io/debezium/kafka:2.7
+    container_name: dbz-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      ZOOKEEPER_CONNECT: zookeeper:2181
+    depends_on:
+      - zookeeper
+
+  connect:
+    image: quay.io/debezium/connect:2.7
+    container_name: dbz-connect
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: "1"
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+    depends_on:
+      - kafka
+
+  # Debezium 관리 UI (Go + embedded React). 단일 Dockerfile 빌드.
+  debezium-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dbz-ui
+    ports:
+      - "8080:8080"
+    environment:
+      CONNECT_URL: http://connect:8083
+    depends_on:
+      - connect
+
+  # Spring Boot CDC 데모 앱 (Thymeleaf + Material UI).
+  demo-app:
+    build:
+      context: ./demo-app
+      dockerfile: Dockerfile
+    container_name: dbz-demo-app
+    ports:
+      - "8081:8081"
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/demo
+      DB_USER: demo
+      DB_PASSWORD: demo
+      KAFKA_BOOTSTRAP: kafka:9092
+      CDC_TOPIC: dbserver1.demo.source_message
+    depends_on:
+      mysql:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+
+  # 커넥터 자동 등록(편의용). UI에서 직접 생성/삭제해도 된다.
+  connector-register:
+    image: curlimages/curl:8.10.1
+    container_name: dbz-connector-register
+    depends_on:
+      - connect
+    volumes:
+      - ./deploy/connectors:/connectors:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        echo "waiting for Kafka Connect REST API...";
+        until curl -sf http://connect:8083/connectors > /dev/null; do sleep 3; done;
+        echo "registering source-message-connector...";
+        i=1;
+        while [ "$$i" -le 30 ]; do
+          code=$$(curl -s -o /tmp/resp -w "%{http_code}" -X POST \
+            -H "Content-Type: application/json" \
+            --data @/connectors/source-message-connector.json \
+            http://connect:8083/connectors);
+          if [ "$$code" = "201" ] || [ "$$code" = "200" ]; then echo "registered"; exit 0; fi;
+          if [ "$$code" = "409" ]; then echo "already exists"; exit 0; fi;
+          echo "attempt $$i failed (HTTP $$code): $$(cat /tmp/resp)"; sleep 3; i=$$((i+1));
+        done;
+        echo "giving up after retries"; exit 1;
+    restart: "no"

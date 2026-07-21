@@ -1,0 +1,17 @@
+# Node
+node_modules/
+frontend/dist/
+
+# Go embedded build output (placeholder index.html is kept)
+backend/internal/web/dist/assets/
+
+# Java / Gradle
+demo-app/build/
+demo-app/.gradle/
+
+# Local build output
+bin/
+
+# OS / editor
+.DS_Store
+*.log

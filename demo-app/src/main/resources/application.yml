@@ -1,0 +1,33 @@
+server:
+  port: 8081
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/demo}
+    username: ${DB_USER:demo}
+    password: ${DB_PASSWORD:demo}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      # 테이블은 deploy/mysql/init.sql이 생성한다. Hibernate는 검증하지 않음.
+      ddl-auto: none
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: cdc-demo
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+demo:
+  cdc:
+    # Debezium topic.prefix(dbserver1) + db(demo) + table(source_message)
+    topic: ${CDC_TOPIC:dbserver1.demo.source_message}
+
+logging:
+  level:
+    com.example.demo: INFO
